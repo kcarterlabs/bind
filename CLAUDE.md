@@ -29,6 +29,7 @@ make test-playbook  # real playbook vs a DinD copy of networkdocker's pre-Ansibl
 make release [MSG=..] [YES=1]   # validate, commit, push, watch CI, check, deploy (scripts/release.sh)
 make check / deploy [FORCE=1] [LIMIT=bind-a] / verify / ps / logs
 make image-tag / ecr-images / ecr-policy
+make mirror         # this checkout's image, ECR -> Forgejo registry (release does it; needs `docker login git.kcarterlabs.tech`)
 make test-pihole / pihole-check / pihole-deploy [LIMIT=pihole2] / pihole-verify / pihole-upgrade-check / pihole-upgrade
 ```
 
@@ -77,6 +78,11 @@ symlink), deploy, verify. networkdocker turns both off in its host_vars.
 **The image moves from here.** The controller logs in to ECR, pulls, saves
 once to `.render/images/`, and copies and `docker load`s it only on a
 server that lacks the tag. The servers hold no AWS credentials.
+
+**Second copy in Forgejo** (`scripts/mirror-image.sh`, 2026-12-07):
+`git.kcarterlabs.tech/kenny/bind:code-<hash>`, pushed from this machine because
+GitHub's runners can't reach the LAN. The deploy still pulls only from ECR.
+Use the name: Forgejo's login realm is the name even when reached by IP.
 
 **The deploy gate** (preflight, on the controller):
 

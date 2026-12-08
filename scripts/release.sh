@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One stop: validate, commit, push, watch CI build and push the image to
-# ECR, dry-run, deploy. Stops at the first thing that fails, before anything
-# after it happens.
+# ECR, copy it to the Forgejo registry, dry-run, deploy. Stops at the first
+# thing that fails (except that copy), before anything after it happens.
 #
 #   scripts/release.sh [-m "commit message"] [-y]
 #   make release MSG="dns: add foo" [YES=1]
@@ -97,6 +97,11 @@ tag=$(scripts/image-tag.sh)
 aws ecr describe-images --region "$REGION" --repository-name "$REPO" --image-ids "imageTag=$tag" >/dev/null 2>&1 \
   || die "CI passed but $tag isn't in ECR (make ecr-images)"
 echo "$REPO:$tag is in ECR"
+
+# A second copy on the LAN. A failure doesn't stop the release: deploy pulls from ECR.
+step "Mirror the image to the Forgejo registry"
+scripts/mirror-image.sh "$tag" \
+  || printf '\033[1;33mWARNING: not mirrored to Forgejo. Retry later with: make mirror\033[0m\n' >&2
 
 # -------------------------------------------------------- check + deploy
 step "Dry run against every DNS server (make check)"

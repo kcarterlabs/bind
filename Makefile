@@ -36,7 +36,7 @@ validate: lint ## Lint, Ansible syntax, render compose, build the image, named-c
 	$(ANSIBLE) ansible-playbook pihole.yml --syntax-check >/dev/null && echo "pihole.yml OK"
 	$(ANSIBLE) ansible-playbook pihole-upgrade.yml --syntax-check >/dev/null && echo "pihole-upgrade.yml OK"
 	@python3 -m py_compile scripts/dns-ask.py scripts/pihole-sync.py && echo "dns-ask.py, pihole-sync.py OK"
-	@bash -n entrypoint.sh && bash -n bind-reload.sh && echo "shell syntax OK"
+	@bash -n entrypoint.sh && bash -n bind-reload.sh && bash -n scripts/mirror-image.sh && bash -n scripts/release.sh && echo "shell syntax OK"
 	@docker build -q -t $(IMAGE) . >/dev/null && echo "image builds"
 	@docker run --rm --entrypoint bind-reload $(IMAGE) --no-rndc && echo "named-checkzone + named-checkconf OK"
 
@@ -72,6 +72,10 @@ deploy: ## Deploy to each server in turn (Docker, image copied from here, record
 .PHONY: image-tag
 image-tag: ## The ECR tag this checkout deploys (code-<hash>)
 	@scripts/image-tag.sh
+
+.PHONY: mirror
+mirror: ## Copy this checkout's image from ECR to the Forgejo registry (release does it too)
+	@scripts/mirror-image.sh
 
 .PHONY: ecr-images
 ecr-images: ## The last 10 images CI pushed
