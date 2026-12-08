@@ -28,6 +28,12 @@ bind_image_cache: "{{ bind_repo_root }}/.render/images"
 # Check from this machine that CI has pushed the tag before touching the
 # server (needs AWS credentials here too).
 bind_check_ecr: true
+# The second copy (scripts/mirror-image.sh), used when ECR doesn't answer: the
+# internet is down, or the image expired there. This machine's Docker must be
+# logged in to it. An image already on this machine is used before either.
+bind_mirror: git.kcarterlabs.tech/kenny/bind
+# Tests only: their stand-in registry is plain HTTP.
+bind_mirror_insecure: false
 
 # Install Docker from Docker's apt repository (roles/docker_host) and free port
 # 53 from systemd-resolved's stub listener. Both on by default, for freshly

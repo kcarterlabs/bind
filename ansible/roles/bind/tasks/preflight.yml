@@ -67,10 +67,14 @@
     quiet: true
   when: not (bind_allow_unpushed | bool)
 
+# Short timeouts and one attempt: with the internet down this fails over, so don't wait on it.
 - name: Check CI has pushed the image
   ansible.builtin.command:
     argv: [aws, ecr, describe-images, --region, "{{ bind_ecr_region }}", --repository-name, "{{ bind_ecr_repository }}",
-           --image-ids, "imageTag={{ bind_image_tag.stdout | trim }}", --query, "imageDetails[0].imagePushedAt", --output, text]
+           --image-ids, "imageTag={{ bind_image_tag.stdout | trim }}", --query, "imageDetails[0].imagePushedAt", --output, text,
+           --cli-connect-timeout, "5", --cli-read-timeout, "10"]
+  environment:
+    AWS_MAX_ATTEMPTS: "1"
   delegate_to: localhost
   run_once: true
   become: false
@@ -80,17 +84,54 @@
   check_mode: false
   when: bind_check_ecr | bool
 
-- name: Fail if it isn't in ECR
+# ECR didn't say yes. A deploy can still go ahead from a copy: one already on this
+# machine (needs no network at all), else the Forgejo registry (LAN only).
+- name: Look for the image on this machine
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{' }}.Id{{ '}}' }}", "{{ bind_image }}"]
+  delegate_to: localhost
+  run_once: true
+  become: false
+  register: bind_image_here
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: bind_check_ecr | bool and bind_ecr_image.rc != 0
+
+- name: Look for the image in the Forgejo registry
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'manifest', 'inspect'] + (['--insecure'] if bind_mirror_insecure | bool else [])
+              + [bind_mirror ~ ':' ~ (bind_image_tag.stdout | trim)] }}"
+  delegate_to: localhost
+  run_once: true
+  become: false
+  register: bind_image_mirrored
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: bind_check_ecr | bool and bind_ecr_image.rc != 0 and bind_image_here.rc != 0
+
+- name: Fail if the image can't be had from anywhere
   ansible.builtin.assert:
-    that: bind_ecr_image.rc == 0
+    that: bind_ecr_image.rc == 0 or bind_image_here.rc | default(1) == 0 or bind_image_mirrored.rc | default(1) == 0
     fail_msg: >-
-      {{ bind_image }} is not in ECR. It appears a minute or so after the push
+      {{ bind_image }} is not in ECR (or ECR didn't answer), not on this machine,
+      and not at {{ bind_mirror }}. In ECR it appears a minute or so after the push
       to main that changed the image's code (gh run list -R kcarterlabs/bind).
       If CI succeeded long ago, the lifecycle policy may have expired it:
       `make ecr-policy` keeps the last 30.
       ({{ bind_ecr_image.stderr | default('') | trim }})
     quiet: true
   when: bind_check_ecr | bool
+
+- name: Say which copy is used when ECR doesn't have or answer for it
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: ECR didn't confirm {{ bind_image_tag.stdout | trim }}. Using the copy
+      {{ 'already on this machine' if bind_image_here.rc | default(1) == 0 else 'at ' ~ bind_mirror }}.
+      ({{ bind_ecr_image.stderr | default('') | trim }})
+  run_once: true
+  when: bind_check_ecr | bool and bind_ecr_image.rc != 0
 
 # ------------------------------------------------------------ the server ---
 - name: Look for Docker

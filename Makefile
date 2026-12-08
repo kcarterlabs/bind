@@ -8,6 +8,10 @@ ECR_REGION := us-west-2
 
 # FORCE=1 deploys files that aren't committed and pushed (emergencies only).
 FORCE_ARGS := $(if $(FORCE),-e bind_allow_unpushed=true,)
+# OFFLINE=1, internet down: don't touch Docker's apt repository (so a server must already have
+# Docker) and don't expect the Pi-holes to resolve outside names. The image comes from this
+# machine or the Forgejo registry by itself.
+OFFLINE_ARGS := $(if $(OFFLINE),-e bind_manage_docker=false -e bind_check_forwarders=false -e bind_verify_recursion=false,)
 # LIMIT=bind-a (or bind-a,bind-b) runs the playbook targets on those only.
 LIMIT_ARGS := $(if $(LIMIT),--limit $(LIMIT),)
 
@@ -55,11 +59,11 @@ ping: ## Check every server answers and can sudo
 
 .PHONY: preflight
 preflight: ## Read-only checks: records lint, pushed, in ECR, Docker, port 53, forwarders answer
-	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) --tags always --check
+	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) $(OFFLINE_ARGS) --tags always --check
 
 .PHONY: check
 check: ## Dry run: preflight (pushed? in ECR?) plus a diff of every file it would write
-	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) --check --diff --skip-tags verify $(FORCE_ARGS)
+	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) $(OFFLINE_ARGS) --check --diff --skip-tags verify $(FORCE_ARGS)
 
 .PHONY: release
 release: ## One stop: validate, commit (MSG="..."), push, watch CI push to ECR, check, deploy. YES=1 skips the prompts
@@ -67,7 +71,7 @@ release: ## One stop: validate, commit (MSG="..."), push, watch CI push to ECR, 
 
 .PHONY: deploy
 deploy: ## Deploy to each server in turn (Docker, image copied from here, records), verifying each before the next
-	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) $(FORCE_ARGS)
+	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) $(OFFLINE_ARGS) $(FORCE_ARGS)
 
 .PHONY: image-tag
 image-tag: ## The ECR tag this checkout deploys (code-<hash>)
@@ -90,7 +94,7 @@ ecr-policy: ## Apply ecr-lifecycle-policy.json (keep the last 30 images) to the 
 
 .PHONY: verify
 verify: ## Ask every server for every record in records.yaml, from here
-	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) --tags verify
+	$(ANSIBLE) ansible-playbook $(PLAYBOOK) $(LIMIT_ARGS) $(OFFLINE_ARGS) --tags verify
 
 .PHONY: ps
 ps: ## Container status on every server

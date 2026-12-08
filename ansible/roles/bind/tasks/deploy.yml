@@ -52,25 +52,38 @@
       failed_when: false
       check_mode: false
 
-    - name: Log in to ECR, here
-      ansible.builtin.shell:
-        cmd: >-
-          set -o pipefail &&
-          aws ecr get-login-password --region {{ bind_ecr_region | quote }}
-          | docker login --username AWS --password-stdin {{ bind_ecr_registry | quote }}
-        executable: /bin/bash
-      delegate_to: localhost
-      become: false
-      when: bind_image_local.rc != 0 and bind_ecr_login | bool
-      changed_when: false
-      no_log: true
-
-    - name: Pull it
-      ansible.builtin.command:
-        argv: [docker, pull, --quiet, "{{ bind_image }}"]
-      delegate_to: localhost
-      become: false
+    - name: Get the image
       when: bind_image_local.rc != 0
+      block:
+        - name: Log in to ECR, here
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail &&
+              AWS_MAX_ATTEMPTS=1 aws ecr get-login-password --region {{ bind_ecr_region | quote }}
+              --cli-connect-timeout 5 --cli-read-timeout 10
+              | docker login --username AWS --password-stdin {{ bind_ecr_registry | quote }}
+            executable: /bin/bash
+          delegate_to: localhost
+          become: false
+          when: bind_ecr_login | bool
+          changed_when: false
+          no_log: true
+
+        - name: Pull it
+          ansible.builtin.command:
+            argv: [docker, pull, --quiet, "{{ bind_image }}"]
+          delegate_to: localhost
+          become: false
+      rescue:
+        # Tagged with the ECR name, so the servers and compose.yaml don't know the difference.
+        - name: Pull it from the Forgejo copy instead
+          ansible.builtin.shell:
+            cmd: >-
+              docker pull --quiet {{ (bind_mirror ~ ':' ~ (bind_image.split(':') | last)) | quote }} &&
+              docker tag {{ (bind_mirror ~ ':' ~ (bind_image.split(':') | last)) | quote }} {{ bind_image | quote }} &&
+              docker rmi {{ (bind_mirror ~ ':' ~ (bind_image.split(':') | last)) | quote }}
+          delegate_to: localhost
+          become: false
 
     - name: Create the image cache
       ansible.builtin.file:

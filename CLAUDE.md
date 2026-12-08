@@ -81,8 +81,16 @@ server that lacks the tag. The servers hold no AWS credentials.
 
 **Second copy in Forgejo** (`scripts/mirror-image.sh`, 2026-12-07):
 `git.kcarterlabs.tech/kenny/bind:code-<hash>`, pushed from this machine because
-GitHub's runners can't reach the LAN. The deploy still pulls only from ECR.
-Use the name: Forgejo's login realm is the name even when reached by IP.
+GitHub's runners can't reach the LAN. Use the name: Forgejo's login realm is the
+name even when reached by IP.
+
+**Offline deploys (2026-12-08).** If ECR doesn't confirm the tag, preflight takes a
+copy already on this machine, else the Forgejo one (`bind_mirror`), and warns;
+the pull falls back the same way and tags it with the ECR name. `make deploy
+OFFLINE=1` (also check/preflight/verify) is for the internet being down: it skips
+`docker_host` (apt would fail, so the server must already have Docker), the
+forwarder check and the recursion check. A fresh VM can't be built offline.
+Add `FORCE=1` for records that can't be pushed.
 
 **The deploy gate** (preflight, on the controller):
 

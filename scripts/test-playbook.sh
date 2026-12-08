@@ -40,6 +40,8 @@ FWD=bind-test-fwd
 REGC=bind-test-registry
 REG=localhost:5053
 REPO=kcarterlabs/bind
+# Stands in for the Forgejo copy: the same test registry, another path.
+MIRROR=$REG/mirror/bind
 VMIMG=bind-testvm:24.04
 IP_A=$SUBNET.26
 IP_ND=$SUBNET.21
@@ -55,6 +57,7 @@ cleanup() {
   docker rm -f "$VM" "$ND" "$FWD" "$REGC" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker image ls -q --filter "reference=$REG/$REPO" | xargs -r docker rmi -f >/dev/null 2>&1 || true
+  docker image ls -q --filter "reference=$MIRROR" | xargs -r docker rmi -f >/dev/null 2>&1 || true
 }
 cleanup
 trap '[ "${KEEP:-}" = 1 ] || cleanup' EXIT
@@ -158,7 +161,8 @@ sed -i "/forwarders {/,/};/c\\    forwarders {\\n        $IP_FWD;\\n        $IP_
 play() {
   (cd "$WORK/repo/ansible" && ANSIBLE_CALLBACKS_ENABLED= ANSIBLE_DISPLAY_SKIPPED_HOSTS=false ansible-playbook bind.yml -i "$WORK/inventory/hosts.ini" \
      -e ansible_user=root -e bind_legacy_cron_user=root -e bind_verify_recursion=false \
-     -e bind_ecr_registry=$REG -e bind_ecr_login=false -e bind_check_ecr=false -e bind_allow_unpushed=true "$@")
+     -e bind_ecr_registry=$REG -e bind_ecr_login=false -e bind_check_ecr=false -e bind_allow_unpushed=true \
+     -e bind_mirror=$MIRROR -e bind_mirror_insecure=true "$@")
 }
 
 # "CI": build the given checkout and push it under its code tag. Nothing is
@@ -273,6 +277,30 @@ done
 pass "${old_image##*:} -> ${new_image##*:} on both, old image removed"
 [ "$(cid "$VM")" != "$before_a" ] && [ "$(cid "$ND")" != "$before_nd" ] && pass "both containers recreated" || fail "not recreated"
 [ ! -e "$WORK/repo/.render/images/$old_save" ] && pass "old saved image removed here" || fail "$old_save left in the image cache"
+
+# ECR "down": an impossible region makes the describe-images check fail, as with no internet.
+offline=(-e bind_check_ecr=true -e bind_ecr_region=nowhere-1)
+
+echo "== ECR unreachable, the image only in the Forgejo copy"
+echo "# test change 2" >> "$WORK/repo/bind-reload.sh"
+tag=$("$WORK/repo/scripts/image-tag.sh")
+out=$(play "${offline[@]}" --tags always --check 2>&1) && fail "preflight passed with the image nowhere"
+grep -q "and not at $MIRROR" <<<"$out" && pass "refuses $tag when no copy exists anywhere" || { echo "$out" | grep -A5 fatal | head; fail "wrong failure"; }
+docker build -q -t "$MIRROR:$tag" "$WORK/repo" >/dev/null && docker push -q "$MIRROR:$tag" >/dev/null && docker rmi "$MIRROR:$tag" >/dev/null
+out=$(play "${offline[@]}" -e bind_manage_docker=false -e bind_check_forwarders=false 2>&1) || { echo "$out" | tail -40; fail "deploy from the copy failed"; }
+grep -q "Using the copy at $MIRROR" <<<"$(tr -s ' \n' ' ' <<<"$out")" && pass "warns that it is using the Forgejo copy" || fail "no warning"
+grep -q 'TASK \[bind : Pull it from the Forgejo copy instead\]' <<<"$out" && pass "pulled from the copy" || fail "did not use the copy"
+grep -q 'TASK \[docker_host :' <<<"$out" && fail "offline deploy ran the Docker install steps" || pass "no Docker repository steps (OFFLINE=1's settings)"
+for h in "$VM" "$ND"; do
+  [ "$(docker exec "$h" docker inspect -f '{{.Config.Image}}' bind)" = "$REG/$REPO:$tag" ] || fail "$h isn't running $tag under the ECR name"
+done
+pass "both run $tag under the usual image name"
+docker image inspect "$MIRROR:$tag" >/dev/null 2>&1 && fail "the mirror's tag was left here" || pass "and no second tag left on this machine"
+
+echo "== ECR and the copy both unreachable, the image already on this machine"
+out=$(play "${offline[@]}" -e bind_mirror=localhost:1/none -e bind_manage_docker=false -e bind_check_forwarders=false 2>&1) || { echo "$out" | tail -30; fail "deploy with a local image failed"; }
+grep -q "Using the copy already on this machine" <<<"$(tr -s ' \n' ' ' <<<"$out")" && changed0 "$out" \
+  && pass "goes ahead with no registry at all: $(recap "$out")" || { echo "$out" | tail -20; fail "unexpected"; }
 
 echo
 echo "All playbook checks passed."
